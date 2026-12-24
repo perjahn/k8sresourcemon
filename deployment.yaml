@@ -1,0 +1,126 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: k8sresourcemon
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8sresourcemon
+  namespace: k8sresourcemon
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8sresourcemon
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8sresourcemon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8sresourcemon
+subjects:
+  - kind: ServiceAccount
+    name: k8sresourcemon
+    namespace: k8sresourcemon
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8sresourcemon
+  namespace: k8sresourcemon
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: k8sresourcemon
+  template:
+    metadata:
+      labels:
+        app: k8sresourcemon
+    spec:
+      serviceAccountName: k8sresourcemon
+      containers:
+        - name: k8sresourcemon
+          image: k8sresourcemon:latest
+          imagePullPolicy: Always
+          volumeMounts:
+            - name: kubernetes-ca
+              mountPath: /etc/ssl/certs/kubernetes-ca.crt
+              subPath: kubernetes-ca.crt
+              readOnly: true
+          ports:
+            - name: metrics
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+      volumes:
+        - name: kubernetes-ca
+          configMap:
+            name: kube-root-ca.crt
+            items:
+              - key: ca.crt
+                path: kubernetes-ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8sresourcemon
+  namespace: k8sresourcemon
+  labels:
+    app: k8sresourcemon
+spec:
+  selector:
+    app: k8sresourcemon
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: k8sresourcemon
+  namespace: k8sresourcemon
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: k8sresourcemon
+                port:
+                  name: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: k8sresourcemon
+  namespace: k8sresourcemon
+spec:
+  selector:
+    matchLabels:
+      app: k8sresourcemon
+  namespaceSelector:
+    matchNames:
+      - k8sresourcemon
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 60s
